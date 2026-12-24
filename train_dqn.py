@@ -48,10 +48,10 @@ def train(
 
     episode_rewards = []
     metrics = {
-        "episodes": [], "avg_reward": [], "win_rate": [],
+        "episodes": [], "avg_reward": [], "win_rate": [], "draw_rate": [],
         "epsilon": [], "loss": [], "score_for": [], "score_against": [],
     }
-    wins = 0
+    wins = draws = 0
     start = time.time()
 
     for episode in range(episodes):
@@ -67,20 +67,24 @@ def train(
             total_reward += reward
 
         episode_rewards.append(total_reward)
-        if total_reward > 0:
-            wins += 1
 
-        # final on-chain score, from the agent's perspective
+        # final score, from the agent's perspective
         score = state["score"]
         s_for, s_against = score[env.player_team], score[1 - env.player_team]
+        if s_for > s_against:
+            wins += 1
+        elif s_for == s_against:
+            draws += 1
 
         recent = episode_rewards[-100:]
         win_rate = wins / (episode + 1)
+        draw_rate = draws / (episode + 1)
         loss = agent.last_loss
 
         metrics["episodes"].append(episode + 1)
         metrics["avg_reward"].append(float(np.mean(recent)))
         metrics["win_rate"].append(win_rate)
+        metrics["draw_rate"].append(draw_rate)
         metrics["epsilon"].append(agent.exploration_rate)
         metrics["loss"].append(loss)
         metrics["score_for"].append(s_for)
@@ -93,6 +97,7 @@ def train(
                 f"episode {episode + 1:>5}/{episodes}"
                 f" | avg_reward(100) {np.mean(recent):+.3f}"
                 f" | win_rate {win_rate:.3f}"
+                f" | draw_rate {draw_rate:.3f}"
                 f" | eps {agent.exploration_rate:.3f}"
                 f" | loss {loss_str}"
                 f" | goals {sum(metrics['score_for'][-10:])}-{sum(metrics['score_against'][-10:])}(10)"
@@ -133,9 +138,12 @@ def main():
                         help="checkpoint path to resume training from")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--device", default=None, help="e.g. cpu, cuda")
+    parser.add_argument("--engine", choices=["chain", "sim"], default="chain",
+                        help="chain = anvil + contract, sim = local game engine (no foundry needed)")
     args = parser.parse_args()
 
-    env = DrakarysEnv(contract_path='./artifacts/Drakarys_GAME_0.json')
+    env = DrakarysEnv(contract_path='./artifacts/Drakarys_GAME_0.json',
+                      engine=args.engine)
 
     agent = DQNAgent(
         private_key=os.environ.get("DQN_AGENT_KEY"),

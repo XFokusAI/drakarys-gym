@@ -5,6 +5,7 @@ Verifies basic functionality without running a full training loop.
 """
 
 import sys
+import argparse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -12,13 +13,13 @@ sys.path.insert(0, str(Path(__file__).parent))
 from drakarys_env import DrakarysEnv, OPERATOR_PRIVATE_KEY
 
 
-def test_environment():
+def test_environment(engine: str = "chain"):
     """Test basic environment functionality"""
-    print("Testing Drakarys RL environment...")
-    
+    print(f"Testing Drakarys RL environment (engine={engine})...")
+
     try:
         # Initialize environment
-        env = DrakarysEnv(operator_key=OPERATOR_PRIVATE_KEY)
+        env = DrakarysEnv(operator_key=OPERATOR_PRIVATE_KEY, engine=engine)
         print("✓ Environment initialized")
         print(f"  Contract address: {env.contract.contract_address if env.contract else 'None'}")
         
@@ -63,5 +64,8 @@ def test_environment():
 
 
 if __name__ == "__main__":
-    success = test_environment()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--engine", choices=["chain", "sim"], default="chain")
+    args = parser.parse_args()
+    success = test_environment(engine=args.engine)
     sys.exit(0 if success else 1)

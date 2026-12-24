@@ -99,6 +99,8 @@ class DQNetwork(nn.Module):
         self.net = nn.Sequential(
             nn.Linear(state_dim, 256),
             nn.ReLU(),
+            nn.Linear(256, 256),
+            nn.ReLU(),
             nn.Linear(256, n_actions),
         )
 
@@ -352,10 +354,43 @@ class DQNAgent:
             "learn_steps": self.learn_steps,
         }, filepath)
 
+    @staticmethod
+    def _load_net(net: "DQNetwork", state_dict: Dict) -> None:
+        """Load matching tensors, remapping orphans to new layers with the
+        same shape (architecture migrations). Anything left over keeps its
+        random init."""
+        own = net.state_dict()
+        mapped, remapped, skipped = {}, {}, []
+        for k, v in state_dict.items():
+            if k in own and own[k].shape == v.shape:
+                mapped[k] = v
+                continue
+            # find an uncovered slot with a matching shape (e.g. old output
+            # layer net.2 -> net.4 after inserting a hidden layer)
+            target = next(
+                (kk for kk, vv in own.items()
+                 if kk not in state_dict and vv.shape == v.shape and kk not in mapped),
+                None,
+            )
+            if target is None:
+                skipped.append(k)
+            else:
+                mapped[target] = v
+                remapped[k] = target
+        own.update(mapped)
+        net.load_state_dict(own)
+        if remapped:
+            print(f"remapped checkpoint layers for new arch: {remapped}")
+        if skipped:
+            print(f"checkpoint arch mismatch - skipped layers: {skipped}")
+
     def load(self, filepath: str) -> None:
         ckpt = torch.load(filepath, map_location=self.device)
-        self.policy_net.load_state_dict(ckpt["policy"])
-        self.target_net.load_state_dict(ckpt["target"])
-        self.optimizer.load_state_dict(ckpt["optimizer"])
+        self._load_net(self.policy_net, ckpt["policy"])
+        self._load_net(self.target_net, ckpt["target"])
+        try:
+            self.optimizer.load_state_dict(ckpt["optimizer"])
+        except ValueError:
+            print("optimizer state incompatible with new arch - starting fresh")
         self.exploration_rate = ckpt["exploration_rate"]
         self.learn_steps = ckpt["learn_steps"]

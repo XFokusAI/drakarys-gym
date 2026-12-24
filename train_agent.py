@@ -180,7 +180,7 @@ def train_agent(
     """Train an agent on the Drakarys environment"""
     episode_rewards = []
     win_rates = []
-    wins = 0
+    wins = draws = 0
     
     # Set the environment to use this agent's private key
     env.player_account = agent.account
@@ -204,18 +204,22 @@ def train_agent(
             total_reward += reward
         
         episode_rewards.append(total_reward)
-        
-        # Track wins (assuming positive reward = win)
-        if total_reward > 0:
+
+        # Track wins/draws from the final score
+        score = state["score"]
+        if score[env.player_team] > score[1 - env.player_team]:
             wins += 1
-        
+        elif score[env.player_team] == score[1 - env.player_team]:
+            draws += 1
+
         win_rate = wins / (episode + 1)
         win_rates.append(win_rate)
-        
+
         if (episode + 1) % 100 == 0:
             print(f"Episode {episode + 1}/{episodes}")
             print(f"  Average reward: {np.mean(episode_rewards[-100:]):.3f}")
             print(f"  Win rate: {win_rate:.3f}")
+            print(f"  Draw rate: {draws / (episode + 1):.3f}")
             if hasattr(agent, 'exploration_rate'):
                 print(f"  Exploration rate: {agent.exploration_rate:.3f}")
             print()
@@ -229,7 +233,7 @@ def train_agent(
 
 def evaluate_agent(env: DrakarysEnv, agent, episodes: int = 100):
     """Evaluate agent performance (exploration disabled)"""
-    wins = 0
+    wins = draws = 0
     total_rewards = []
     
     # Set the environment to use this agent's private key
@@ -255,17 +259,21 @@ def evaluate_agent(env: DrakarysEnv, agent, episodes: int = 100):
                 episode_reward += reward
             
             total_rewards.append(episode_reward)
-            if episode_reward > 0:
+            score = state["score"]
+            if score[env.player_team] > score[1 - env.player_team]:
                 wins += 1
+            elif score[env.player_team] == score[1 - env.player_team]:
+                draws += 1
     finally:
         if saved_exploration is not None:
             agent.exploration_rate = saved_exploration
     
     win_rate = wins / episodes
     avg_reward = np.mean(total_rewards)
-    
+
     print(f"Evaluation over {episodes} episodes:")
     print(f"  Win rate: {win_rate:.3f}")
+    print(f"  Draw rate: {draws / episodes:.3f}")
     print(f"  Average reward: {avg_reward:.3f}")
     
     return win_rate, avg_reward
@@ -283,9 +291,11 @@ def main():
     parser.add_argument("--episodes", type=int, default=1000)
     parser.add_argument("--eval-episodes", type=int, default=50)
     parser.add_argument("--model-path", default=None)
+    parser.add_argument("--engine", choices=["chain", "sim"], default="chain",
+                        help="chain = anvil + contract, sim = local game engine (no foundry needed)")
     args = parser.parse_args()
-    
-    env = DrakarysEnv()
+
+    env = DrakarysEnv(engine=args.engine)
     
     if args.agent == "dqn":
         from dqn_agent import DQNAgent

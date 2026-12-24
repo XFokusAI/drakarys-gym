@@ -55,6 +55,26 @@ python train_dqn.py --episodes 500 --resume dqn_model.pt
 python train_agent.py --agent dqn --episodes 1000 --model-path dqn_model.pt
 ```
 
+### Game engines
+
+All scripts accept `--engine` (default `chain`):
+
+- `--engine chain`: runs on a local anvil chain - starts anvil, deploys the
+  contract, and plays each round via commit/reveal transactions. Faithful to
+  the on-chain protocol but slow (~40 transactions per episode).
+- `--engine sim`: runs the pure-Python port of the contract's game engine
+  (`sim_engine.py`). Same rules, same rng semantics, no anvil/foundry or
+  contract needed - much faster, and works anywhere Python runs (e.g. Colab).
+  Each match draws a fresh player-stat sheet and formation at creation, so
+  the reset observation already carries them; `env.reset(seed=k)`
+  reproduces a stat sheet, unseeded resets give a new one every episode
+  (on-chain this happens inside the first reveal instead).
+
+```bash
+python train_dqn.py --engine sim --episodes 500 --resume dqn_model.pt
+python test_env.py --engine sim
+```
+
 The DQN agent (`dqn_agent.py`) is a Double DQN with experience replay and a
 target network. The contract action space is too large to explore directly,
 so the agent picks from 18 macro-actions: 6 team-level movement patterns

@@ -29,6 +29,8 @@ from web3 import Web3
 from eth_account import Account
 from eth_utils import keccak
 
+from sim_engine import DrakarysSim
+
 # Game constants
 FIELD_W, FIELD_H = 1024, 512
 N_PLAYERS = 11
@@ -269,9 +271,13 @@ class DrakarysEnv(gym.Env if gym else object):
         contract_path: str = None,
         auto_start_anvil: bool = True,
         player_team: int = 0,  # 0 or 1 - which team the agent controls
+        engine: str = "chain",  # "chain" = anvil + contract, "sim" = local game engine
     ):
         super().__init__()
-        
+
+        if engine not in ("chain", "sim"):
+            raise ValueError(f"unknown engine: {engine}")
+
         self.operator_key = operator_key
         self.operator = Account.from_key(operator_key)
         
@@ -284,7 +290,9 @@ class DrakarysEnv(gym.Env if gym else object):
         self.player_address = self.player_account.address
         
         self.player_team = player_team
-        self.anvil = AnvilManager()
+        self.engine_mode = engine
+        self.sim = DrakarysSim() if engine == "sim" else None
+        self.anvil = AnvilManager() if engine == "chain" else None
         self.w3 = None
         self.contract = None
         self.match_idx = None
@@ -336,7 +344,7 @@ class DrakarysEnv(gym.Env if gym else object):
                 ),
             })
         
-        if auto_start_anvil:
+        if auto_start_anvil and engine == "chain":
             self.start_chain()
     
     def start_chain(self) -> None:
@@ -408,6 +416,9 @@ class DrakarysEnv(gym.Env if gym else object):
     
     def _create_match(self) -> int:
         """Create a new match"""
+        if self.sim is not None:
+            return self.sim.new_match()
+
         # Generate a unique match index
         match_idx = random.randint(0, 1000000)
         
@@ -425,6 +436,10 @@ class DrakarysEnv(gym.Env if gym else object):
     
     def _get_observation(self) -> Dict:
         """Get the current observation"""
+        if self.sim is not None:
+            metadata, state = self.sim.get_match_data(self.match_idx)
+            return self._obs_from_match_data(metadata, state)
+
         if self.contract is None:
             # Mock observation
             return {
@@ -445,21 +460,7 @@ class DrakarysEnv(gym.Env if gym else object):
         try:
             metadata, state = self.contract.get_match_data(self.match_idx)
             if metadata and state:
-                # Convert contract data to observation format
-                # Contract returns tuples, convert to lists for JSON compatibility
-                return {
-                    "player_positions": [
-                        [list(p) for p in team["playerPositions"]]
-                        for team in state["teams"]
-                    ],
-                    "ball_holder": [state["hasBallTeamIdx"], state["hasBallPlayerIdx"]],
-                    "score": list(state["score"]),
-                    "state_idx": [metadata["stateIdx"]],
-                    "player_stats": [
-                        [list(p) for p in team]
-                        for team in metadata["playerStats"]
-                    ],
-                }
+                return self._obs_from_match_data(metadata, state)
         except Exception as e:
             print(f"Error reading contract state: {e}")
             # Return a default observation on error
@@ -479,7 +480,24 @@ class DrakarysEnv(gym.Env if gym else object):
             "state_idx": [self.current_state_idx],
             "player_stats": [[[0, 0] for _ in range(N_PLAYERS)] for _ in range(N_TEAMS)],
         }
-    
+
+    @staticmethod
+    def _obs_from_match_data(metadata: Dict, state: Dict) -> Dict:
+        """Convert match data (contract or sim) to observation format"""
+        return {
+            "player_positions": [
+                [list(p) for p in team["playerPositions"]]
+                for team in state["teams"]
+            ],
+            "ball_holder": [state["hasBallTeamIdx"], state["hasBallPlayerIdx"]],
+            "score": list(state["score"]),
+            "state_idx": [metadata["stateIdx"]],
+            "player_stats": [
+                [list(p) for p in team]
+                for team in metadata["playerStats"]
+            ],
+        }
+
     def _action_to_move(self, action: Dict) -> Dict:
         """Convert action to a move format"""
         # Ensure all values are native Python ints (not numpy types)
@@ -506,6 +524,12 @@ class DrakarysEnv(gym.Env if gym else object):
     
     def _execute_round(self, my_move: Dict, opponent_move: Dict) -> None:
         """Execute a round of the game"""
+        if self.sim is not None:
+            if self.sim.reveal(self.match_idx, [my_move, opponent_move]):
+                self.revealed_states.add(self.current_state_idx)
+                self.current_state_idx += 1
+            return
+
         if self.contract is None:
             # Mock execution
             self.current_state_idx += 1
@@ -624,7 +648,8 @@ class DrakarysEnv(gym.Env if gym else object):
     
     def close(self) -> None:
         """Clean up resources"""
-        self.anvil.stop()
+        if self.anvil is not None:
+            self.anvil.stop()
 
 
 def pack_u(value: int) -> bytes:
