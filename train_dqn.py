@@ -20,7 +20,7 @@ Usage:
 """
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 import json
 import os
 import random
@@ -191,14 +191,15 @@ def train(
     metrics_path: str = None,
     workers: int = 1,
     batch_episodes: Optional[int] = None,
+    update_every: Optional[int] = None,
     updates_per_step: int = 1,
     seed: Optional[int] = None,
 ):
     """Train the DQN agent, checkpointing and evaluating periodically.
 
-    When `workers > 1` and `env.engine == "sim"`, runs `batch_episodes` matches
-    in parallel across worker processes, collects all transitions into the
-    replay buffer, and updates the network after each parallel batch.
+    When `workers > 1` and `env.engine_mode == "sim"`, keeps `workers` matches
+    running in parallel across worker processes and triggers a network update
+    every `update_every` completed matches (default: 2).
     """
     env.player_account = agent.account
     env.player_key = agent.private_key
@@ -253,14 +254,19 @@ def train(
                 print(f"  greedy eval ({eval_episodes} episodes):")
                 evaluate_agent(env, agent, episodes=eval_episodes)
     else:
-        wave_size = max(1, batch_episodes or workers)
+        trigger_every = max(1, update_every or batch_episodes or 2)
         seed_rng = random.Random(seed)
         completed = 0
+        submitted = 0
         weight_version = 0
+        cpu_weights = {
+            k: v.detach().cpu()
+            for k, v in agent.policy_net.state_dict().items()
+        }
 
         print(
             f"parallel rollouts enabled: workers={workers} "
-            f"| batch_episodes={wave_size} | updates_per_step={updates_per_step}"
+            f"| update_every={trigger_every} | updates_per_step={updates_per_step}"
         )
 
         with ProcessPoolExecutor(
@@ -274,57 +280,71 @@ def train(
                 env.agent_names,
             ),
         ) as pool:
-            while completed < episodes:
-                n_wave = min(wave_size, episodes - completed)
-                cpu_weights = {
-                    k: v.detach().cpu()
-                    for k, v in agent.policy_net.state_dict().items()
-                }
-                epsilon = agent.exploration_rate
-                tasks = [
-                    (
-                        completed + i + 1,
-                        seed_rng.getrandbits(64) if seed is not None else None,
-                        weight_version,
-                        cpu_weights,
-                        epsilon,
-                    )
-                    for i in range(n_wave)
-                ]
+            in_flight = set()
+            pending_transitions: List[Tuple[np.ndarray, int, float, np.ndarray, bool]] = []
+            pending_results: List[Tuple[int, float, int, int]] = []
 
-                results = list(pool.map(_run_episode_worker, tasks))
-                results.sort(key=lambda r: r[0])
-
-                wave_transitions: List[Tuple[np.ndarray, int, float, np.ndarray, bool]] = []
-                for _, transitions, _, _, _ in results:
-                    wave_transitions.extend(transitions)
-
-                agent.learn_transitions(
-                    wave_transitions,
-                    updates_per_step=updates_per_step,
+            def _submit_next() -> None:
+                nonlocal submitted
+                submitted += 1
+                task = (
+                    submitted,
+                    seed_rng.getrandbits(64) if seed is not None else None,
+                    weight_version,
+                    cpu_weights,
+                    agent.exploration_rate,
                 )
-                weight_version += 1
+                in_flight.add(pool.submit(_run_episode_worker, task))
 
-                prev_completed = completed
-                for ep_num, _, total_reward, s_for, s_against in results:
-                    wins, draws = _record_episode_result(
-                        ep_num, total_reward, s_for, s_against,
-                        episode_rewards, metrics, wins, draws, agent,
+            for _ in range(min(workers, episodes)):
+                _submit_next()
+
+            while in_flight:
+                done_futs, in_flight = wait(in_flight, return_when=FIRST_COMPLETED)
+                for fut in done_futs:
+                    ep_num, transitions, total_reward, s_for, s_against = fut.result()
+                    pending_transitions.extend(transitions)
+                    pending_results.append((ep_num, total_reward, s_for, s_against))
+
+                if len(pending_results) >= trigger_every or (
+                    submitted >= episodes and not in_flight
+                ):
+                    agent.learn_transitions(
+                        pending_transitions,
+                        updates_per_step=updates_per_step,
                     )
-                completed += n_wave
+                    weight_version += 1
+                    cpu_weights = {
+                        k: v.detach().cpu()
+                        for k, v in agent.policy_net.state_dict().items()
+                    }
+                    pending_transitions.clear()
 
-                if (prev_completed // 10) < (completed // 10):
-                    _log_progress(
-                        completed, episodes, episode_rewards, metrics, wins, draws, agent, start
-                    )
+                    prev_completed = completed
+                    pending_results.sort(key=lambda r: r[0])
+                    for _, total_reward, s_for, s_against in pending_results:
+                        completed += 1
+                        wins, draws = _record_episode_result(
+                            completed, total_reward, s_for, s_against,
+                            episode_rewards, metrics, wins, draws, agent,
+                        )
+                    pending_results.clear()
 
-                if save_every and (prev_completed // save_every) < (completed // save_every):
-                    agent.save(model_path)
-                    print(f"  checkpoint saved -> {model_path}")
+                    if (prev_completed // 10) < (completed // 10):
+                        _log_progress(
+                            completed, episodes, episode_rewards, metrics, wins, draws, agent, start
+                        )
 
-                if eval_every and (prev_completed // eval_every) < (completed // eval_every):
-                    print(f"  greedy eval ({eval_episodes} episodes):")
-                    evaluate_agent(env, agent, episodes=eval_episodes)
+                    if save_every and (prev_completed // save_every) < (completed // save_every):
+                        agent.save(model_path)
+                        print(f"  checkpoint saved -> {model_path}")
+
+                    if eval_every and (prev_completed // eval_every) < (completed // eval_every):
+                        print(f"  greedy eval ({eval_episodes} episodes):")
+                        evaluate_agent(env, agent, episodes=eval_episodes)
+
+                while submitted < episodes and len(in_flight) < workers:
+                    _submit_next()
 
     agent.save(model_path)
     print(f"final checkpoint saved -> {model_path}")
@@ -356,9 +376,11 @@ def main():
     parser.add_argument("--workers", type=int, default=None,
                         help="number of parallel rollout workers in sim mode "
                              "(default: min(cpu_count, 8) for sim, 1 for chain)")
+    parser.add_argument("--update-every", type=int, default=2,
+                        help="trigger a network update after every N completed matches "
+                             "in parallel mode (default: 2)")
     parser.add_argument("--batch-episodes", type=int, default=None,
-                        help="matches to run in parallel before each network update wave "
-                             "(default: matches --workers)")
+                        help="deprecated alias for --update-every")
     parser.add_argument("--updates-per-step", type=int, default=1,
                         help="gradient updates per collected env step in parallel mode")
     parser.add_argument("--record", action="store_true",
@@ -406,16 +428,18 @@ def main():
         metrics_path=args.metrics_path,
         workers=workers,
         batch_episodes=args.batch_episodes,
+        update_every=args.update_every if args.batch_episodes is None else args.batch_episodes,
         updates_per_step=args.updates_per_step,
         seed=args.seed,
     )
 
-    print("\nFinal greedy evaluation:")
-    evaluate_agent(env, agent, episodes=args.final_eval_episodes)
+    if args.final_eval_episodes > 0:
+        print("\nFinal greedy evaluation:")
+        evaluate_agent(env, agent, episodes=args.final_eval_episodes)
 
-    print("\nRandom-agent baseline:")
-    random_agent = RandomAgent(private_key=os.environ.get("RANDOM_AGENT_KEY"))
-    evaluate_agent(env, random_agent, episodes=args.final_eval_episodes)
+        print("\nRandom-agent baseline:")
+        random_agent = RandomAgent(private_key=os.environ.get("RANDOM_AGENT_KEY"))
+        evaluate_agent(env, random_agent, episodes=args.final_eval_episodes)
 
     env.close()
 
