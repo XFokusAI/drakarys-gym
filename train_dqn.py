@@ -35,7 +35,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).parent))
 
 from drakarys_env import DrakarysEnv, N_ROUNDS
-from dqn_agent import DQNAgent, encode_state
+from dqn_agent import DQNAgent, TRAIN_FREQ, encode_state
 from train_agent import RandomAgent, evaluate_agent
 
 
@@ -192,18 +192,22 @@ def train(
     workers: int = 1,
     batch_episodes: Optional[int] = None,
     update_every: Optional[int] = None,
-    updates_per_step: int = 1,
+    train_freq: Optional[int] = None,
     seed: Optional[int] = None,
 ):
     """Train the DQN agent, checkpointing and evaluating periodically.
 
     When `workers > 1` and `env.engine_mode == "sim"`, keeps `workers` matches
     running in parallel across worker processes and triggers a network update
-    every `update_every` completed matches (default: 2).
+    every `update_every` completed matches (default: 2), running 1 gradient
+    step per `train_freq` collected transitions (default: 4).
     """
     env.player_account = agent.account
     env.player_key = agent.private_key
     env.player_address = agent.address
+
+    if train_freq is not None:
+        agent.train_freq = max(1, int(train_freq))
 
     if workers > 1 and env.engine_mode != "sim":
         print(
@@ -266,7 +270,7 @@ def train(
 
         print(
             f"parallel rollouts enabled: workers={workers} "
-            f"| update_every={trigger_every} | updates_per_step={updates_per_step}"
+            f"| update_every={trigger_every} | train_freq={agent.train_freq}"
         )
 
         with ProcessPoolExecutor(
@@ -311,7 +315,7 @@ def train(
                 ):
                     agent.learn_transitions(
                         pending_transitions,
-                        updates_per_step=updates_per_step,
+                        train_freq=agent.train_freq,
                     )
                     weight_version += 1
                     cpu_weights = {
@@ -381,8 +385,8 @@ def main():
                              "in parallel mode (default: 2)")
     parser.add_argument("--batch-episodes", type=int, default=None,
                         help="deprecated alias for --update-every")
-    parser.add_argument("--updates-per-step", type=int, default=1,
-                        help="gradient updates per collected env step in parallel mode")
+    parser.add_argument("--train-freq", type=int, default=TRAIN_FREQ,
+                        help=f"run 1 gradient update every N collected transitions (default: {TRAIN_FREQ})")
     parser.add_argument("--record", action="store_true",
                         help="Record played matches as JSON for playout.py")
     parser.add_argument("--record-dir", default="recordings",
@@ -409,6 +413,7 @@ def main():
         player_team=env.player_team,
         device=args.device,
         seed=args.seed,
+        train_freq=args.train_freq,
     )
     if args.resume:
         agent.load(args.resume)
@@ -429,7 +434,7 @@ def main():
         workers=workers,
         batch_episodes=args.batch_episodes,
         update_every=args.update_every if args.batch_episodes is None else args.batch_episodes,
-        updates_per_step=args.updates_per_step,
+        train_freq=args.train_freq,
         seed=args.seed,
     )
 

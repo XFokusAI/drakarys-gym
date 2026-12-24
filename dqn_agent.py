@@ -38,7 +38,8 @@ DISCOUNT_FACTOR = 0.99
 BATCH_SIZE = 64
 REPLAY_CAPACITY = 50_000
 MIN_REPLAY_SIZE = 64            # ~4 episodes of warmup before first update
-TARGET_UPDATE_INTERVAL = 100    # gradient steps between target-net syncs (~5 episodes)
+TRAIN_FREQ = 4                  # run 1 gradient update every N transitions
+TARGET_UPDATE_INTERVAL = 100    # gradient steps between target-net syncs
 EXPLORATION_RATE = 1.0
 EXPLORATION_DECAY = 0.9995      # per learn() call (i.e. per env step)
 MIN_EXPLORATION_RATE = 0.05
@@ -148,6 +149,7 @@ class DQNAgent:
         player_team: int = 0,
         device: str = None,
         seed: int = None,
+        train_freq: int = TRAIN_FREQ,
     ):
         if torch is None:
             raise ImportError("DQNAgent requires PyTorch: pip install torch")
@@ -174,6 +176,8 @@ class DQNAgent:
 
         self.exploration_rate = EXPLORATION_RATE
         self.discount_factor = DISCOUNT_FACTOR
+        self.train_freq = max(1, int(train_freq))
+        self.env_steps = 0
         self.learn_steps = 0
         self.last_loss = None
 
@@ -299,41 +303,44 @@ class DQNAgent:
     # ------------------------------------------------------------------
 
     def learn(self, state: Dict, action: Dict, reward: float, next_state: Dict) -> None:
-        """Store the transition and run a gradient step."""
+        """Store the transition and run a gradient step every `train_freq` transitions."""
         idx = self._action_to_index(action)
         s = encode_state(state, self.player_team)
         s_next = encode_state(next_state, self.player_team)
         done = next_state["state_idx"][0] >= N_ROUNDS
         self.replay.push(s, idx, float(reward), s_next, done)
+        self.env_steps += 1
 
         self.exploration_rate = max(
             MIN_EXPLORATION_RATE,
             self.exploration_rate * EXPLORATION_DECAY,
         )
 
-        if len(self.replay) >= MIN_REPLAY_SIZE:
+        if len(self.replay) >= MIN_REPLAY_SIZE and self.env_steps % self.train_freq == 0:
             self._update()
 
     def learn_transitions(
         self,
         transitions: List[Tuple[np.ndarray, int, float, np.ndarray, bool]],
-        updates_per_step: int = 1,
+        train_freq: Optional[int] = None,
     ) -> None:
         """Push a batch of pre-encoded transitions (e.g. from parallel rollouts)
-        into the replay buffer, decay exploration, and run gradient updates."""
-        ready_steps = 0
+        into the replay buffer, decay exploration, and run 1 gradient update
+        every `train_freq` transitions."""
+        freq = max(1, int(train_freq if train_freq is not None else self.train_freq))
+        n_updates = 0
         for s, idx, reward, s_next, done in transitions:
             self.replay.push(s, int(idx), float(reward), s_next, bool(done))
+            self.env_steps += 1
             self.exploration_rate = max(
                 MIN_EXPLORATION_RATE,
                 self.exploration_rate * EXPLORATION_DECAY,
             )
-            if len(self.replay) >= MIN_REPLAY_SIZE:
-                ready_steps += 1
+            if len(self.replay) >= MIN_REPLAY_SIZE and self.env_steps % freq == 0:
+                n_updates += 1
 
-        if ready_steps > 0 and updates_per_step > 0:
-            for _ in range(ready_steps * updates_per_step):
-                self._update()
+        for _ in range(n_updates):
+            self._update()
 
     def _update(self) -> None:
         s, a, r, s_next, done = self.replay.sample(BATCH_SIZE)
