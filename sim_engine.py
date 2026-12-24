@@ -95,6 +95,7 @@ class DrakarysSim:
             "score": [0, 0],
             "hasBallTeamIdx": 0,
             "hasBallPlayerIdx": 0,
+            "lastEvents": [],
         }
         base = seed if seed is not None else random.getrandbits(256)
         self._init_round(m, _rng(base))
@@ -112,12 +113,17 @@ class DrakarysSim:
         }
         return metadata, state
 
+    def get_last_events(self, match_idx: int) -> List[Dict]:
+        """Return events emitted during the most recent reveal for this match."""
+        return list(self.matches[match_idx].get("lastEvents", []))
+
     def reveal(self, match_idx: int, moves: List[Dict]) -> bool:
         """Advance the match by one round. Returns False if the match is over."""
         m = self.matches[match_idx]
         if m["stateIdx"] == N_ROUNDS:
             return False
 
+        m["lastEvents"] = []
         seed = _rng(_to_int256(
             int(moves[0]["seedPart"]) // 2 + int(moves[1]["seedPart"])
         ))
@@ -211,6 +217,16 @@ class DrakarysSim:
             if _smod(seed, holder_skill + press_skill) < press_skill:
                 m["hasBallTeamIdx"] = 1 - holder_team
                 m["hasBallPlayerIdx"] = j
+                m["lastEvents"].append({
+                    "kind": "interception",
+                    "phase": "press",
+                    "fromTeam": holder_team,
+                    "fromPlayer": holder_player,
+                    "toTeam": 1 - holder_team,
+                    "toPlayer": j,
+                    "x": ox,
+                    "y": oy,
+                })
                 return True, seed
         return False, seed
 
@@ -236,17 +252,36 @@ class DrakarysSim:
                         if intercepted:
                             m["hasBallTeamIdx"] = 1 - holder_team
                             m["hasBallPlayerIdx"] = j
+                            m["lastEvents"].append({
+                                "kind": "interception",
+                                "phase": "pass",
+                                "fromTeam": holder_team,
+                                "fromPlayer": holder_player,
+                                "toTeam": 1 - holder_team,
+                                "toPlayer": j,
+                                "x": ox,
+                                "y": oy,
+                            })
                             return True, seed
                     break  # only the first in-range opponent gets a roll
 
         m["hasBallPlayerIdx"] = target
+        m["lastEvents"].append({
+            "kind": "pass",
+            "teamIdx": holder_team,
+            "fromPlayer": holder_player,
+            "toPlayer": target,
+            "x": tx,
+            "y": ty,
+        })
         return False, seed
 
     def _resolve_shot(self, m: Dict, seed: int) -> None:
         """Ball travels N_BALL_STEPS at the opposing goal; may be blocked or scored."""
         shooter_team = m["hasBallTeamIdx"]
         shooter_player = m["hasBallPlayerIdx"]
-        bx, by = m["teams"][shooter_team]["playerPositions"][shooter_player]
+        start_x, start_y = m["teams"][shooter_team]["playerPositions"][shooter_player]
+        bx, by = start_x, start_y
 
         in_range = bx > FIELD_W // 2 if shooter_team == 0 else bx < FIELD_W // 2
         goal_x = FIELD_W if shooter_team == 0 else 0
@@ -254,6 +289,8 @@ class DrakarysSim:
         dy = _sdiv(FIELD_H // 2 - by, N_BALL_STEPS)
 
         intercepted = False
+        interceptor_idx = None
+        interceptor_pos = None
         for _ in range(N_BALL_STEPS):
             bx += dx
             by += dy
@@ -266,6 +303,8 @@ class DrakarysSim:
                         seed = _rng(seed)
                         if _smod(seed, skill0 + skill1) < skill1:
                             intercepted = True
+                            interceptor_idx = j
+                            interceptor_pos = (ox, oy)
                             m["hasBallTeamIdx"] = 1 - shooter_team
                             m["hasBallPlayerIdx"] = j
                     break  # only the first in-range opponent gets a roll
@@ -281,7 +320,26 @@ class DrakarysSim:
                 is_goal = _smod(seed, shooter_skill + gk_skill) < shooter_skill
 
         if intercepted:
+            m["lastEvents"].append({
+                "kind": "interception",
+                "phase": "shot",
+                "fromTeam": shooter_team,
+                "fromPlayer": shooter_player,
+                "toTeam": 1 - shooter_team,
+                "toPlayer": interceptor_idx,
+                "x": interceptor_pos[0],
+                "y": interceptor_pos[1],
+            })
             return
+        m["lastEvents"].append({
+            "kind": "shot",
+            "teamIdx": shooter_team,
+            "playerIdx": shooter_player,
+            "x": start_x,
+            "y": start_y,
+            "inRange": in_range,
+            "goal": is_goal,
+        })
         if is_goal:
             m["score"][shooter_team] += 1
         # goal or not, the ball ends up with the opposing goalkeeper

@@ -293,9 +293,21 @@ def main():
     parser.add_argument("--model-path", default=None)
     parser.add_argument("--engine", choices=["chain", "sim"], default="chain",
                         help="chain = anvil + contract, sim = local game engine (no foundry needed)")
+    parser.add_argument("--record", action="store_true",
+                        help="Record played matches as JSON for playout.py")
+    parser.add_argument("--record-dir", default="recordings",
+                        help="Directory to store recorded matches")
+    parser.add_argument("--record-every", type=int, default=1,
+                        help="Record 1 out of every N episodes when --record is enabled")
     args = parser.parse_args()
 
-    env = DrakarysEnv(engine=args.engine)
+    env = DrakarysEnv(
+        engine=args.engine,
+        record=args.record,
+        record_dir=args.record_dir,
+        record_every=args.record_every,
+        agent_names=(f"{args.agent.upper()} Agent", "Random Opponent"),
+    )
     
     if args.agent == "dqn":
         from dqn_agent import DQNAgent

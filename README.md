@@ -75,6 +75,28 @@ python train_dqn.py --engine sim --episodes 500 --resume dqn_model.pt
 python test_env.py --engine sim
 ```
 
+### Recording and playing out matches
+
+Pass `record=True` to `DrakarysEnv` (or `--record` to `test_env.py`, `train_agent.py`, `train_dqn.py`) to save matches as JSON files in `recordings/`:
+
+```python
+env = DrakarysEnv(engine="sim", record=True, record_dir="recordings", record_every=1)
+```
+
+```bash
+# Record a test match
+python3 test_env.py --engine sim --record
+
+# Record every 10th episode while training
+python3 train_dqn.py --engine sim --episodes 100 --record --record-every 10
+
+# Open the match playout viewer (controls: Autoplay, Prev, Next, Restart, Speed)
+python3 playout.py
+python3 playout.py recordings/<match_file>.json
+```
+
+Keyboard shortcuts in the playout viewer: `←` / `→` step to previous/next state, `Space` toggles autoplay, `R` restarts.
+
 The DQN agent (`dqn_agent.py`) is a Double DQN with experience replay and a
 target network. The contract action space is too large to explore directly,
 so the agent picks from 18 macro-actions: 6 team-level movement patterns

@@ -30,6 +30,7 @@ from eth_account import Account
 from eth_utils import keccak
 
 from sim_engine import DrakarysSim
+from match_recorder import MatchRecorder
 
 # Game constants
 FIELD_W, FIELD_H = 1024, 512
@@ -272,6 +273,10 @@ class DrakarysEnv(gym.Env if gym else object):
         auto_start_anvil: bool = True,
         player_team: int = 0,  # 0 or 1 - which team the agent controls
         engine: str = "chain",  # "chain" = anvil + contract, "sim" = local game engine
+        record: bool = False,
+        record_dir: str = "recordings",
+        record_every: int = 1,
+        agent_names: Optional[Tuple[str, str]] = None,
     ):
         super().__init__()
 
@@ -302,6 +307,13 @@ class DrakarysEnv(gym.Env if gym else object):
         self.episode_rewards = []
         self.last_score = [0, 0]
         self.contract_artifact = None
+        self.record = record
+        self.record_dir = Path(record_dir)
+        self.record_every = max(1, int(record_every))
+        self.agent_names = agent_names
+        self._episode_count = 0
+        self._recorder: Optional[MatchRecorder] = None
+        self.last_recording_path: Optional[Path] = None
         
         # Load contract artifact
         if contract_path and Path(contract_path).exists():
@@ -381,9 +393,29 @@ class DrakarysEnv(gym.Env if gym else object):
         self.revealed_states = set()
         self.episode_rewards = []
         self.last_score = [0, 0]
+        self._episode_count += 1
+        self._recorder = None
+        self.last_recording_path = None
         
         # Get initial observation
         obs = self._get_observation()
+
+        if self.record and (self._episode_count - 1) % self.record_every == 0:
+            if self.agent_names:
+                agent0, agent1 = self.agent_names
+            elif self.player_team == 0:
+                agent0, agent1 = self.player_address, self.operator.address
+            else:
+                agent0, agent1 = self.operator.address, self.player_address
+            self._recorder = MatchRecorder(
+                match_idx=self.match_idx,
+                engine=self.engine_mode,
+                agent0=agent0,
+                agent1=agent1,
+                episode=self._episode_count,
+            )
+            self._recorder.record_initial(obs)
+
         info = self._get_info()
         
         return obs, info
@@ -409,6 +441,18 @@ class DrakarysEnv(gym.Env if gym else object):
         # Check if episode is done
         terminated = self._is_terminated()
         truncated = self._is_truncated()
+
+        if self._recorder is not None:
+            events = self.sim.get_last_events(self.match_idx) if self.sim is not None else None
+            commands = (
+                {"A": move["commands"], "B": opponent_move["commands"]}
+                if self.player_team == 0
+                else {"A": opponent_move["commands"], "B": move["commands"]}
+            )
+            self._recorder.record_step(obs, reward=reward, events=events, commands=commands)
+            if terminated or truncated:
+                self._recorder.finish()
+                self.last_recording_path = self.save_recording()
         
         info = self._get_info()
         
@@ -634,12 +678,28 @@ class DrakarysEnv(gym.Env if gym else object):
         """Check if the episode should be truncated"""
         return False
     
+    def get_recording(self) -> Optional[Dict]:
+        """Return the current episode's recorded match payload, if recording is active."""
+        return self._recorder.to_dict() if self._recorder is not None else None
+
+    def save_recording(self, filepath: Optional[str] = None) -> Optional[Path]:
+        """Save the current episode's recording to disk and return the file path."""
+        if self._recorder is None:
+            return None
+        if filepath is not None:
+            target = Path(filepath)
+        else:
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            target = self.record_dir / f"match_{ts}_ep{self._episode_count:04d}_m{self.match_idx}.json"
+        return self._recorder.save(target)
+
     def _get_info(self) -> Dict:
         """Get additional info"""
         return {
             "match_idx": self.match_idx,
             "current_state_idx": self.current_state_idx,
             "episode_rewards": self.episode_rewards,
+            "recording_path": str(self.last_recording_path) if self.last_recording_path else None,
         }
     
     def render(self) -> None:

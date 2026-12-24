@@ -9,3 +9,4 @@ __pycache__
 *.pyc
 *.pt
 dqn_*.json
+recordings/
