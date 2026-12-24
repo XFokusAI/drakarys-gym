@@ -65,7 +65,16 @@ Key flags:
 - `--train-freq N`: run 1 gradient update every `N` collected transitions (default `4`).
 - `--resume PATH`: load policy, target, optimizer, and epsilon state from a checkpoint.
 
-#### 2. MCTS + Policy-Value Neural Network (`train_mcts.py`)
+#### 2. Deep Q-Network v2 — 3-3-4 Independent Groups (`train_dqn_v2.py`)
+
+`dqn_v2_agent.py` expands the action space to **648 joint actions** (`6 × 6 × 6 × 3`) using a Branching Dueling Double DQN where the 10 outfield players move independently in 3 tactical groups matching the 4-3-3 kickoff formation: **3 forwards** (`[8, 9, 10]`), **3 midfielders** (`[5, 6, 7]`), and **4 defenders** (`[1, 2, 3, 4]`), plus 3 ball commands (`none`, `pass`, `shoot`):
+
+```bash
+python3 train_dqn_v2.py --episodes 500 --workers 4
+python3 train_dqn_v2.py --resume dqn_v2_model.pt --episodes 500 --workers 4
+```
+
+#### 3. MCTS + Policy-Value Neural Network (`train_mcts.py`)
 
 `mcts_agent.py` implements an AlphaZero-style Monte Carlo Tree Search agent with PUCT selection, progressive widening, a shared MLP policy-value network (`PolicyValueNet`), and team-symmetric state encoding so one network plays both teams via self-play:
 
@@ -77,7 +86,7 @@ python3 train_mcts.py --iterations 20 --games-per-iter 10 --simulations 48
 python3 test_mcts.py
 ```
 
-#### 3. Tabular Q-learning (`train_agent.py`)
+#### 4. Tabular Q-learning (`train_agent.py`)
 
 ```bash
 python3 train_agent.py --episodes 1000
