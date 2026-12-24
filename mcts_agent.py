@@ -54,8 +54,8 @@ N_ACTIONS = N_MOVES * N_COMMANDS
 
 # Encoded observation dimension:
 #   my_pos (22) + opp_pos (22) + ball (2) + score (2) + state_idx (1)
-#   + my_stats (22) + opp_stats (22) = 93
-STATE_DIM = 93
+#   + my_stats (22) + opp_stats (22) + player_team (1) = 94
+STATE_DIM = 94
 
 # Default hyperparameters
 DEFAULT_SIMULATIONS = 64
@@ -136,16 +136,20 @@ def step_obs(
         "score": list(st["score"]),
         "state_idx": [metadata["stateIdx"]],
         "player_stats": metadata["playerStats"],
+        "player_team": int(state.get("player_team", 0)),
     }
 
 
-def encode_state(state: Dict, player_team: int = 0) -> np.ndarray:
-    """Encode an observation dict into a team-symmetric 93-dim vector.
+def encode_state(state: Dict, player_team: Optional[int] = None) -> np.ndarray:
+    """Encode an observation dict into a team-symmetric 94-dim vector.
 
     The agent's team is always encoded first, and for team 1 the x-axis is
-    mirrored (FIELD_W - x) so both teams always attack toward +x. This allows
-    a single PolicyValueNet to play both sides during self-play.
+    mirrored (FIELD_W - x) so both teams always attack toward +x, with a final
+    indicator feature for whether the agent is playing as team 0 (0.0) or
+    team 1 (1.0).
     """
+    if player_team is None:
+        player_team = int(state.get("player_team", 0))
     t, o = player_team, 1 - player_team
     pos = np.asarray(state["player_positions"], dtype=np.float32)
 
@@ -175,6 +179,7 @@ def encode_state(state: Dict, player_team: int = 0) -> np.ndarray:
     score = np.asarray(state["score"], dtype=np.float32)
     rel_score = np.array([score[t], score[o]], dtype=np.float32) / float(N_ROUNDS)
     idx = np.array([float(state["state_idx"][0]) / float(N_ROUNDS)], dtype=np.float32)
+    team_flag = np.array([1.0 if player_team == 1 else 0.0], dtype=np.float32)
 
     return np.concatenate(
         [
@@ -185,6 +190,7 @@ def encode_state(state: Dict, player_team: int = 0) -> np.ndarray:
             idx,
             stats[t].flatten(),
             stats[o].flatten(),
+            team_flag,
         ]
     )
 

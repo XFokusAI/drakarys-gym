@@ -78,23 +78,29 @@ def test_team_switching_and_balanced_training():
     import train_dqn
     import train_dqn_v2
 
-    # 1. DrakarysEnv reset options={"player_team": 0/1} and recorder agent names
+    # 1. DrakarysEnv reset options={"player_team": 0/1}, obs["player_team"], and recorder names
     env = DrakarysEnv(record=True, agent_names=("MyAgent", "Opp"))
     obs0, info0 = env.reset(seed=1, options={"player_team": 0})
-    assert env.player_team == 0 and info0["player_team"] == 0
+    assert env.player_team == 0 and info0["player_team"] == 0 and obs0["player_team"] == 0
     rec0 = env.get_recording()
     assert rec0["agent0"] == "MyAgent" and rec0["agent1"] == "Opp"
 
     obs1, info1 = env.reset(seed=1, options={"player_team": 1})
-    assert env.player_team == 1 and info1["player_team"] == 1
+    assert env.player_team == 1 and info1["player_team"] == 1 and obs1["player_team"] == 1
     rec1 = env.get_recording()
     assert rec1["agent0"] == "Opp" and rec1["agent1"] == "MyAgent"
 
-    # 2. DQN state symmetry & attack/defend direction for team 1
-    e0 = encode_state(obs0, player_team=0)
-    e1 = encode_state(obs0, player_team=1)
+    # 2. DQN state symmetry, team indicator feature, & attack/defend direction for team 1
+    e0 = encode_state(obs0)
+    e1 = encode_state(obs1)
+    assert e0.shape == (94,) and e1.shape == (94,)
+    assert e0[-1] == 0.0 and e1[-1] == 1.0
     assert np.allclose(e0[2:22], e1[2:22])
     assert np.allclose(e0[24:44], e1[24:44])
+
+    q_check = ta.QLearningAgent(state_size=100, action_size=22)
+    assert q_check.get_state_key(obs0).startswith("0_")
+    assert q_check.get_state_key(obs1).startswith("1_")
 
     dqn0 = DQNAgent(player_team=0, device="cpu", seed=0)
     dqn1 = DQNAgent(player_team=1, device="cpu", seed=0)

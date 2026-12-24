@@ -70,6 +70,7 @@ def new_sim_obs(rng: random.Random) -> Dict:
         "score": list(st["score"]),
         "state_idx": [metadata["stateIdx"]],
         "player_stats": metadata["playerStats"],
+        "player_team": 0,
     }
 
 

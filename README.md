@@ -44,7 +44,7 @@ python3 test_env.py
 
 #### 1. Deep Q-Network (`train_dqn.py`)
 
-`dqn_agent.py` implements a Double DQN with experience replay and a target network over 18 macro-actions (6 team-level movement patterns: `hold`, `attack`, `defend`, `push_up`, `push_down`, `chase_ball` × 3 ball commands: `none`, `pass`, `shoot`) and a 93-dim team-relative observation encoding.
+`dqn_agent.py` implements a Double DQN with experience replay and a target network over 18 macro-actions (6 team-level movement patterns: `hold`, `attack`, `defend`, `push_up`, `push_down`, `chase_ball` × 3 ball commands: `none`, `pass`, `shoot`) and a 94-dim team-relative observation encoding (including the team 0/1 indicator).
 
 `train_dqn.py` rolls out matches in parallel across CPU worker processes (`--workers`), streams completed matches back to the main process, updates the network every `--update-every` completed matches, and runs 1 gradient step per `--train-freq` transitions:
 
@@ -150,6 +150,7 @@ env.close()
 - `score`: `(2,)` — goals for each team
 - `state_idx`: `(1,)` — current round number
 - `player_stats`: `(2, 11, 2)` — skill and speed for each player (drawn fresh per match; reproducible via `env.reset(seed=k)`)
+- `player_team`: `int` — which team the agent is playing as (`0` or `1`)
 
 ### Action Space
 

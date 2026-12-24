@@ -48,6 +48,7 @@ def test_step_obs_and_symmetry():
     v0 = encode_state(s, 0)
     v1 = encode_state(s, 1)
     assert v0.shape == (STATE_DIM,)
+    assert v0[-1] == 0.0 and v1[-1] == 1.0
     # Outfield 4-3-3 kickoff positions are mirrored across x = FIELD_W / 2
     assert np.allclose(v0[2:22], v1[2:22])
     assert np.allclose(v0[24:44], v1[24:44])

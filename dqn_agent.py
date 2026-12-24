@@ -56,14 +56,16 @@ N_ACTIONS = N_MOVES * N_COMMANDS
 
 # Encoded observation dimension:
 #   my_pos (22) + opp_pos (22) + ball (2) + score (2) + state_idx (1)
-#   + my_stats (22) + opp_stats (22) = 93
-STATE_DIM = 93
+#   + my_stats (22) + opp_stats (22) + player_team (1) = 94
+STATE_DIM = 94
 
 
-def encode_state(state: Dict, player_team: int = 0) -> np.ndarray:
+def encode_state(state: Dict, player_team: Optional[int] = None) -> np.ndarray:
     """Flatten an observation dict into a team-symmetric normalized vector from
     the agent's perspective (agent's team encoded first, x mirrored for team 1
-    so the agent always attacks toward +x)."""
+    so the agent always attacks toward +x, plus a team 0/1 indicator)."""
+    if player_team is None:
+        player_team = int(state.get("player_team", 0))
     t, o = player_team, 1 - player_team
 
     pos = np.asarray(state["player_positions"], dtype=np.float32)
@@ -87,6 +89,7 @@ def encode_state(state: Dict, player_team: int = 0) -> np.ndarray:
     score = np.asarray(state["score"], dtype=np.float32)
     rel_score = np.array([score[t], score[o]], dtype=np.float32) / N_ROUNDS
     idx = np.array([state["state_idx"][0] / N_ROUNDS], dtype=np.float32)
+    team_flag = np.array([1.0 if player_team == 1 else 0.0], dtype=np.float32)
 
     return np.concatenate([
         (my_pos / field).flatten(),
@@ -96,6 +99,7 @@ def encode_state(state: Dict, player_team: int = 0) -> np.ndarray:
         idx,
         stats[t].flatten(),
         stats[o].flatten(),
+        team_flag,
     ])
 
 

@@ -63,12 +63,13 @@ class QLearningAgent:
         
     def get_state_key(self, state: Dict) -> str:
         """Convert state to a hashable key from the agent's team perspective."""
-        has_ball = 1 if int(state["ball_holder"][0]) == self.player_team else 0
+        team = int(state.get("player_team", self.player_team))
+        has_ball = 1 if int(state["ball_holder"][0]) == team else 0
         ball_x = state["ball_holder"][1]
-        score_diff = state["score"][self.player_team] - state["score"][1 - self.player_team]
+        score_diff = state["score"][team] - state["score"][1 - team]
         state_idx = state["state_idx"][0]
         
-        return f"{has_ball}_{ball_x}_{score_diff}_{state_idx}"
+        return f"{team}_{has_ball}_{ball_x}_{score_diff}_{state_idx}"
     
     def get_action(self, state: Dict) -> Dict:
         """Choose an action using epsilon-greedy policy"""

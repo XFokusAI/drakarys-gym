@@ -41,6 +41,7 @@ class DrakarysEnv(gym.Env if gym else object):
     - score: (2,) - goals for each team
     - state_idx: (1,) - current round
     - player_stats: (2, 11, 2) - skill and speed for each player
+    - player_team: int - which team the agent is playing as (0 or 1)
 
     Action space:
     - player_deltas: (11, 2) - x,y movement for each player
@@ -109,6 +110,7 @@ class DrakarysEnv(gym.Env if gym else object):
                     shape=(N_TEAMS, N_PLAYERS, 2),
                     dtype=int,
                 ),
+                "player_team": spaces.Discrete(N_TEAMS),
             })
 
     def reset(
@@ -188,10 +190,10 @@ class DrakarysEnv(gym.Env if gym else object):
 
     def _get_observation(self) -> Dict:
         metadata, state = self.sim.get_match_data(self.match_idx)
-        return self._obs_from_match_data(metadata, state)
+        return self._obs_from_match_data(metadata, state, player_team=self.player_team)
 
     @staticmethod
-    def _obs_from_match_data(metadata: Dict, state: Dict) -> Dict:
+    def _obs_from_match_data(metadata: Dict, state: Dict, player_team: int = 0) -> Dict:
         return {
             "player_positions": [
                 [list(p) for p in team["playerPositions"]]
@@ -204,6 +206,7 @@ class DrakarysEnv(gym.Env if gym else object):
                 [list(p) for p in team]
                 for team in metadata["playerStats"]
             ],
+            "player_team": int(player_team),
         }
 
     def _action_to_move(self, action: Dict) -> Dict:
