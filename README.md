@@ -1,6 +1,6 @@
 # Drakarys RL Environment
 
-Reinforcement learning environment for the Drakarys_GAME_0 smart contract.
+Pure-Python reinforcement learning environment for Drakarys Game 0 (`sim_engine.py`).
 
 The project is live at: https://xfokus.ai/projects/drakarys
 
@@ -8,17 +8,10 @@ The project is live at: https://xfokus.ai/projects/drakarys
 
 ## Setup
 
-1. Install dependencies:
+Install Python dependencies:
 
 ```bash
 pip install -r requirements.txt
-```
-
-2. Install foundry toolkit (for anvil):
-
-```bash
-curl -L https://foundry.paradigm.xyz | bash
-foundryup
 ```
 
 ## Usage
@@ -41,38 +34,54 @@ for _ in range(100):
 env.close()
 ```
 
-### Training an agent
+Verify the environment with:
 
 ```bash
-# Tabular Q-learning (default)
-python train_agent.py
-
-# Deep Q-Network (requires torch) - dedicated script with checkpoints,
-# periodic greedy evals, and metrics output
-python train_dqn.py --episodes 500 --resume dqn_model.pt
-
-# or via the generic trainer
-python train_agent.py --agent dqn --episodes 1000 --model-path dqn_model.pt
+python3 test_env.py
 ```
 
-### Game engines
+### Training agents
 
-All scripts accept `--engine` (default `chain`):
+#### 1. Deep Q-Network (`train_dqn.py`)
 
-- `--engine chain`: runs on a local anvil chain - starts anvil, deploys the
-  contract, and plays each round via commit/reveal transactions. Faithful to
-  the on-chain protocol but slow (~40 transactions per episode).
-- `--engine sim`: runs the pure-Python port of the contract's game engine
-  (`sim_engine.py`). Same rules, same rng semantics, no anvil/foundry or
-  contract needed - much faster, and works anywhere Python runs (e.g. Colab).
-  Each match draws a fresh player-stat sheet and formation at creation, so
-  the reset observation already carries them; `env.reset(seed=k)`
-  reproduces a stat sheet, unseeded resets give a new one every episode
-  (on-chain this happens inside the first reveal instead).
+`dqn_agent.py` implements a Double DQN with experience replay and a target network over 18 macro-actions (6 team-level movement patterns: `hold`, `attack`, `defend`, `push_up`, `push_down`, `chase_ball` × 3 ball commands: `none`, `pass`, `shoot`) and a 93-dim team-relative observation encoding.
+
+`train_dqn.py` rolls out matches in parallel across CPU worker processes (`--workers`), streams completed matches back to the main process, updates the network every `--update-every` completed matches, and runs 1 gradient step per `--train-freq` transitions:
 
 ```bash
-python train_dqn.py --engine sim --episodes 500 --resume dqn_model.pt
-python test_env.py --engine sim
+# Train with parallel workers (default: min(cpu_count, 8) workers, update_every=2, train_freq=4)
+python3 train_dqn.py --episodes 500 --workers 4
+
+# Resume from a checkpoint
+python3 train_dqn.py --resume dqn_model.pt --episodes 500 --workers 4
+
+# Sequential single-worker run
+python3 train_dqn.py --episodes 500 --workers 1
+```
+
+Key flags:
+- `--workers N`: number of parallel rollout worker processes (`1` for sequential).
+- `--update-every N`: trigger a network update and weight sync every `N` completed matches (default `2`).
+- `--train-freq N`: run 1 gradient update every `N` collected transitions (default `4`).
+- `--resume PATH`: load policy, target, optimizer, and epsilon state from a checkpoint.
+
+#### 2. MCTS + Policy-Value Neural Network (`train_mcts.py`)
+
+`mcts_agent.py` implements an AlphaZero-style Monte Carlo Tree Search agent with PUCT selection, progressive widening, a shared MLP policy-value network (`PolicyValueNet`), and team-symmetric state encoding so one network plays both teams via self-play:
+
+```bash
+# Run self-play training
+python3 train_mcts.py --iterations 20 --games-per-iter 10 --simulations 48
+
+# Run unit + self-play smoke tests
+python3 test_mcts.py
+```
+
+#### 3. Tabular Q-learning (`train_agent.py`)
+
+```bash
+python3 train_agent.py --episodes 1000
+python3 train_agent.py --agent dqn --episodes 1000 --model-path dqn_model.pt
 ```
 
 ### Recording and playing out matches
@@ -80,15 +89,15 @@ python test_env.py --engine sim
 Pass `record=True` to `DrakarysEnv` (or `--record` to `test_env.py`, `train_agent.py`, `train_dqn.py`) to save matches as JSON files in `recordings/`:
 
 ```python
-env = DrakarysEnv(engine="sim", record=True, record_dir="recordings", record_every=1)
+env = DrakarysEnv(record=True, record_dir="recordings", record_every=1)
 ```
 
 ```bash
 # Record a test match
-python3 test_env.py --engine sim --record
+python3 test_env.py --record
 
 # Record every 10th episode while training
-python3 train_dqn.py --engine sim --episodes 100 --record --record-every 10
+python3 train_dqn.py --episodes 100 --record --record-every 10
 
 # Open the match playout viewer (controls: Autoplay, Prev, Next, Restart, Speed)
 python3 playout.py
@@ -97,29 +106,12 @@ python3 playout.py recordings/<match_file>.json
 
 Keyboard shortcuts in the playout viewer: `←` / `→` step to previous/next state, `Space` toggles autoplay, `R` restarts.
 
-The DQN agent (`dqn_agent.py`) is a Double DQN with experience replay and a
-target network. The contract action space is too large to explore directly,
-so the agent picks from 18 macro-actions: 6 team-level movement patterns
-(hold / attack / defend / push_up / push_down / chase_ball) x 3 ball commands
-(none / pass / shoot). Observations are encoded as a 93-dim normalized vector
-relative to the agent's team.
-
 ### Custom agent implementation
 
 ```python
 from drakarys_env import DrakarysEnv
-from eth_account import Account
 
 class MyAgent:
-    def __init__(self, private_key=None):
-        # Each agent has its own private key for signing commitments
-        if private_key:
-            self.account = Account.from_key(private_key)
-        else:
-            self.account = Account.create()
-        self.private_key = self.account.key.hex()
-        self.address = self.account.address
-
     def get_action(self, state):
         return {
             "player_deltas": [[0, 0]] * 11,
@@ -127,13 +119,8 @@ class MyAgent:
             "shoot": 0,
         }
 
-# Create agent with its own key
 agent = MyAgent()
-
-# Environment signs with agent's key for its moves
-env = DrakarysEnv(player_key=agent.private_key)
-env.player_account = agent.account
-
+env = DrakarysEnv()
 state, info = env.reset()
 done = False
 truncated = False
@@ -149,51 +136,21 @@ env.close()
 
 ### Observation Space
 
-- `player_positions`: (2, 11, 2) - x,y coordinates for each player
-- `ball_holder`: (2,) - team_idx, player_idx of ball holder
-- `score`: (2,) - goals for each team
-- `state_idx`: (1,) - current round number
-- `player_stats`: (2, 11, 2) - skill and speed for each player
+- `player_positions`: `(2, 11, 2)` — x, y coordinates for each player
+- `ball_holder`: `(2,)` — `(team_idx, player_idx)` of the ball holder
+- `score`: `(2,)` — goals for each team
+- `state_idx`: `(1,)` — current round number
+- `player_stats`: `(2, 11, 2)` — skill and speed for each player (drawn fresh per match; reproducible via `env.reset(seed=k)`)
 
 ### Action Space
 
-- `player_deltas`: (11, 2) - x,y movement for each player
-- `pass_target`: int - player index to pass to (0-10)
-- `shoot`: int - whether to shoot (0 or 1)
+- `player_deltas`: `(11, 2)` — `(dx, dy)` movement per player, clamped to `[-5, 5]`
+- `pass_target`: `int` — player index to pass to (`0..10`)
+- `shoot`: `int` — whether to shoot (`0` or `1`)
 
 ### Game Rules
 
-- 2 teams of 11 players each
-- Field size: 1024x512
+- 2 teams of 11 players each (goalkeepers pinned)
+- Field size: `1024 × 512`
 - 20 rounds per match
-- Players can move (deltas), pass, and shoot
-- Commit-reveal protocol for fairness
-
-## Current Status
-
-- ✅ Environment automatically starts local anvil chain
-- ✅ Contract deployment works (deploys from compiled artifacts)
-- ✅ Gym-compatible interface implemented
-- ✅ Basic training loop with Q-learning agent
-- ✅ Test script verifies environment functionality
-- ⚠️ Contract calls execute but require match to exist on-chain
-- ⚠️ State reading works but match creation needs proper on-chain init
-
-## Next Steps
-
-To fully integrate with real matches:
-
-1. **Match creation**: The environment currently generates random match indices but doesn't create them on-chain. Implement match creation via contract call.
-
-2. **Commit/reveal protocol**: The current implementation commits and reveals but doesn't wait for the contract to process them. Add proper phase tracking.
-
-3. **State synchronization**: Ensure the environment reads the actual contract state after each reveal.
-
-4. **Reward tuning**: Current reward is basic (goals only). Add rewards for:
-   - Possession time
-   - Field position
-   - Successful passes
-   - Interceptions
-   - Time pressure (quicker wins = more reward)
-
-5. **Multi-agent training**: Currently simulates opponent with random moves. Support training multiple agents together or against other agents.
+- Each round resolves movement, press/interception, pass, and shot in order via `DrakarysSim`

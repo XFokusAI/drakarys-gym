@@ -138,8 +138,8 @@ def test_self_play_training_and_env_compat():
     )
     assert 0.0 <= wr <= 1.0 and 0.0 <= dr <= 1.0
 
-    # Verify drop-in compatibility with DrakarysEnv(engine="sim")
-    env = DrakarysEnv(engine="sim", player_key=agent.private_key)
+    # Verify drop-in compatibility with DrakarysEnv
+    env = DrakarysEnv(player_key=agent.private_key)
     obs, _ = env.reset(seed=7)
     done = truncated = False
     while not (done or truncated):

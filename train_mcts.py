@@ -30,6 +30,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from drakarys_env import DrakarysEnv
 from sim_engine import (
     DELTA_X_RANGE,
     DELTA_Y_RANGE,
@@ -45,13 +46,14 @@ from mcts_agent import (
     step_obs,
     terminal_value,
 )
+from train_agent import RandomAgent, evaluate_agent
 
 
 def new_sim_obs(rng: random.Random) -> Dict:
     """Create a fresh match observation at round 1 (post-kickoff) via DrakarysSim."""
     sim = DrakarysSim()
     idx = sim.new_match(seed=rng.getrandbits(256))
-    # Advance round 0 (kickoff no-op, matches on-chain / sim_engine convention)
+    # Advance round 0 (kickoff no-op, matches sim_engine convention)
     zero_move = {
         "stateIdx": 0,
         "deltaPlayerPositions": [[0, 0]] * N_PLAYERS,
@@ -221,11 +223,16 @@ def train(
         "total_loss": [],
         "policy_loss": [],
         "value_loss": [],
+        "win_rate": [],
+        "draw_rate": [],
         "avg_goals_per_game": [],
         "vs_random_win_rate": [],
+        "vs_random_draw_rate": [],
         "vs_fixed_win_rate": [],
+        "vs_fixed_draw_rate": [],
     }
 
+    wins = draws = total_games = 0
     start = time.time()
     for it in range(1, iterations + 1):
         goals_total = 0
@@ -233,8 +240,15 @@ def train(
             examples, score = play_self_play_game(agent, rng)
             replay.extend(examples)
             goals_total += score[0] + score[1]
+            total_games += 1
+            if score[0] > score[1]:
+                wins += 1
+            elif score[0] == score[1]:
+                draws += 1
 
         avg_goals = goals_total / max(1, games_per_iter)
+        win_rate = wins / max(1, total_games)
+        draw_rate = draws / max(1, total_games)
 
         losses, p_losses, v_losses = [], [], []
         if len(replay) >= batch_size:
@@ -263,6 +277,8 @@ def train(
         elapsed = time.time() - start
         print(
             f"iter {it:>3}/{iterations}"
+            f" | win_rate {win_rate:.3f}"
+            f" | draw_rate {draw_rate:.3f}"
             f" | loss {mean_loss:.4f} (pi {mean_pl:.4f}, v {mean_vl:.4f})"
             f" | avg_goals {avg_goals:.2f}"
             f" | buffer {len(replay)}"
@@ -271,7 +287,9 @@ def train(
         )
 
         vs_rand_wr = None
+        vs_rand_dr = None
         vs_fixed_wr = None
+        vs_fixed_dr = None
         if eval_every and (it % eval_every == 0 or it == iterations):
             r_wr, r_dr, r_gd = evaluate_against(
                 agent, lambda s, t, r: random_action(r), games=eval_games, seed=seed
@@ -283,11 +301,13 @@ def train(
                 seed=seed,
             )
             vs_rand_wr = r_wr
+            vs_rand_dr = r_dr
             vs_fixed_wr = f_wr
+            vs_fixed_dr = f_dr
             print(
                 f"  eval ({eval_games} games):"
-                f" vs random W={r_wr:.2f} D={r_dr:.2f} GD={r_gd:+.2f}"
-                f" | vs fixed W={f_wr:.2f} D={f_dr:.2f} GD={f_gd:+.2f}",
+                f" vs random W={r_wr:.3f} D={r_dr:.3f} GD={r_gd:+.2f}"
+                f" | vs fixed W={f_wr:.3f} D={f_dr:.3f} GD={f_gd:+.2f}",
                 flush=True,
             )
 
@@ -295,9 +315,13 @@ def train(
         metrics["total_loss"].append(mean_loss)
         metrics["policy_loss"].append(mean_pl)
         metrics["value_loss"].append(mean_vl)
+        metrics["win_rate"].append(win_rate)
+        metrics["draw_rate"].append(draw_rate)
         metrics["avg_goals_per_game"].append(avg_goals)
         metrics["vs_random_win_rate"].append(vs_rand_wr)
+        metrics["vs_random_draw_rate"].append(vs_rand_dr)
         metrics["vs_fixed_win_rate"].append(vs_fixed_wr)
+        metrics["vs_fixed_draw_rate"].append(vs_fixed_dr)
 
         agent.save(model_path)
 
@@ -326,6 +350,7 @@ def main():
     parser.add_argument("--buffer-capacity", type=int, default=20_000)
     parser.add_argument("--eval-every", type=int, default=5)
     parser.add_argument("--eval-games", type=int, default=10)
+    parser.add_argument("--final-eval-episodes", type=int, default=20)
     parser.add_argument("--model-path", default=str(here / "mcts_model.pt"))
     parser.add_argument("--metrics-path", default=str(here / "mcts_metrics.json"))
     parser.add_argument("--resume", default=None)
@@ -365,6 +390,16 @@ def main():
         eval_games=args.eval_games,
         seed=args.seed,
     )
+
+    if args.final_eval_episodes > 0:
+        env = DrakarysEnv(agent_names=("MCTS Agent", "Random Opponent"))
+        print("\nFinal greedy evaluation:")
+        evaluate_agent(env, agent, episodes=args.final_eval_episodes)
+
+        print("\nRandom-agent baseline:")
+        random_agent = RandomAgent(private_key=os.environ.get("RANDOM_AGENT_KEY"))
+        evaluate_agent(env, random_agent, episodes=args.final_eval_episodes)
+        env.close()
 
 
 if __name__ == "__main__":

@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
 """
-Pure-Python game engine for Drakarys_GAME_0.
+Pure-Python game engine for Drakarys GAME_0.
 
-A faithful port of the on-chain `reveal` logic in Drakarys_GAME_0.sol:
-same constants, same formation/stat initialization, same movement +
-press/pass/shot resolution order, and the same keccak-based rng chain.
-Given identical seedParts, produces identical match state to the
-contract - without needing anvil or any transactions.
-
-Only the game engine is simulated: commit-reveal verification and
-signature checks are skipped (the environment generates both moves).
+Implements formation/stat initialization, clamped movement scaled by speed,
+press/pass/shot resolution order, and deterministic keccak-based RNG.
 """
 
 import random
@@ -70,8 +64,7 @@ class DrakarysSim:
     def new_match(self, seed: int = None) -> int:
         """Create a fresh match and draw its kickoff state immediately.
 
-        Unlike the contract (which initializes inside the first reveal),
-        stats and formation are drawn at match creation so the reset
+        Stats and formation are drawn at match creation so the reset
         observation already shows them. Driven by the module `random`
         generator - env.reset(seed=k) reproduces the same stat sheet,
         unseeded resets give a different one every episode.
@@ -102,7 +95,7 @@ class DrakarysSim:
         return match_idx
 
     def get_match_data(self, match_idx: int):
-        """Return (metadata, state) in the same shape as the contract wrapper."""
+        """Return (metadata, state) dicts for the given match."""
         m = self.matches[match_idx]
         metadata = {"stateIdx": m["stateIdx"], "playerStats": m["playerStats"]}
         state = {
@@ -129,8 +122,7 @@ class DrakarysSim:
         ))
 
         if m["stateIdx"] == 0:
-            # init already happened at match creation - the first round only
-            # advances stateIdx (its deltas/commands are ignored on-chain too)
+            # init already happened at match creation - round 0 only advances stateIdx
             m["stateIdx"] += 1
             return True
 
@@ -182,7 +174,7 @@ class DrakarysSim:
                 pos[1] = _clamp(pos[1] + dy * speed, 0, FIELD_H)
 
     def _resolve_ball(self, m: Dict, moves: List[Dict], seed: int) -> int:
-        """Phases 2-3: press, then pass, then shot - same order as the contract."""
+        """Phases 2-3: press, then pass, then shot."""
         holder_team = m["hasBallTeamIdx"]
         holder_player = m["hasBallPlayerIdx"]
 

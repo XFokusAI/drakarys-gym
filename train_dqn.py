@@ -2,21 +2,16 @@
 """
 Training script for the Drakarys DQN agent.
 
-In `--engine sim` mode, matches are rolled out in parallel across worker
-processes (configured with `--workers` and `--batch-episodes`), and the
-collected transitions are pushed to the replay buffer to update the network
-after each parallel batch.
-
-In `--engine chain` mode, episodes run sequentially against the local anvil
-chain (2 transactions per round: commit + reveal). Learning only starts once
-the replay buffer holds MIN_REPLAY_SIZE transitions (~13 episodes of warmup).
+Matches are rolled out in parallel across worker processes (configured with
+`--workers` and `--update-every`), and collected transitions are pushed to
+the replay buffer to update the network every `--train-freq` transitions.
 
 Checkpoints store policy/target/optimizer state plus epsilon, so
 training can be resumed with --resume.
 
 Usage:
-    python3 train_dqn.py --engine sim --episodes 500 --workers 4
-    python3 train_dqn.py --resume dqn_model.pt --engine sim --episodes 500
+    python3 train_dqn.py --episodes 500 --workers 4
+    python3 train_dqn.py --resume dqn_model.pt --episodes 500
 """
 
 import argparse
@@ -56,7 +51,6 @@ def _init_rollout_worker(
     global _WORKER_ENV, _WORKER_AGENT, _WORKER_WEIGHT_VERSION
     torch.set_num_threads(1)
     _WORKER_ENV = DrakarysEnv(
-        engine="sim",
         player_team=player_team,
         record=record,
         record_dir=record_dir,
@@ -197,10 +191,10 @@ def train(
 ):
     """Train the DQN agent, checkpointing and evaluating periodically.
 
-    When `workers > 1` and `env.engine_mode == "sim"`, keeps `workers` matches
-    running in parallel across worker processes and triggers a network update
-    every `update_every` completed matches (default: 2), running 1 gradient
-    step per `train_freq` collected transitions (default: 4).
+    When `workers > 1`, keeps `workers` matches running in parallel across
+    worker processes and triggers a network update every `update_every`
+    completed matches (default: 2), running 1 gradient step per `train_freq`
+    collected transitions (default: 4).
     """
     env.player_account = agent.account
     env.player_key = agent.private_key
@@ -208,13 +202,6 @@ def train(
 
     if train_freq is not None:
         agent.train_freq = max(1, int(train_freq))
-
-    if workers > 1 and env.engine_mode != "sim":
-        print(
-            f"warning: parallel workers ({workers}) require --engine sim; "
-            "falling back to sequential execution for chain engine"
-        )
-        workers = 1
 
     episode_rewards: List[float] = []
     metrics = {
@@ -375,11 +362,9 @@ def main():
                         help="checkpoint path to resume training from")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--device", default=None, help="e.g. cpu, cuda")
-    parser.add_argument("--engine", choices=["chain", "sim"], default="chain",
-                        help="chain = anvil + contract, sim = local game engine (no foundry needed)")
     parser.add_argument("--workers", type=int, default=None,
-                        help="number of parallel rollout workers in sim mode "
-                             "(default: min(cpu_count, 8) for sim, 1 for chain)")
+                        help="number of parallel rollout workers "
+                             "(default: min(cpu_count, 8))")
     parser.add_argument("--update-every", type=int, default=2,
                         help="trigger a network update after every N completed matches "
                              "in parallel mode (default: 2)")
@@ -395,13 +380,9 @@ def main():
                         help="Record 1 out of every N episodes when --record is enabled")
     args = parser.parse_args()
 
-    workers = args.workers
-    if workers is None:
-        workers = min(os.cpu_count() or 1, 8) if args.engine == "sim" else 1
+    workers = args.workers if args.workers is not None else min(os.cpu_count() or 1, 8)
 
     env = DrakarysEnv(
-        contract_path='./artifacts/Drakarys_GAME_0.json',
-        engine=args.engine,
         record=args.record,
         record_dir=args.record_dir,
         record_every=args.record_every,

@@ -291,8 +291,6 @@ def main():
     parser.add_argument("--episodes", type=int, default=1000)
     parser.add_argument("--eval-episodes", type=int, default=50)
     parser.add_argument("--model-path", default=None)
-    parser.add_argument("--engine", choices=["chain", "sim"], default="chain",
-                        help="chain = anvil + contract, sim = local game engine (no foundry needed)")
     parser.add_argument("--record", action="store_true",
                         help="Record played matches as JSON for playout.py")
     parser.add_argument("--record-dir", default="recordings",
@@ -302,7 +300,6 @@ def main():
     args = parser.parse_args()
 
     env = DrakarysEnv(
-        engine=args.engine,
         record=args.record,
         record_dir=args.record_dir,
         record_every=args.record_every,

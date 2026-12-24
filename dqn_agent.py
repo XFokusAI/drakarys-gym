@@ -2,7 +2,7 @@
 """
 Deep Q-Network (Double DQN) agent for Drakarys.
 
-The contract action space (11 players x (dx, dy) deltas + pass/shoot command)
+The raw action space (11 players x (dx, dy) deltas + pass/shoot command)
 is far too large to explore directly, so the agent acts over a small set of
 discrete macro-actions: a team-level movement pattern combined with a ball
 command (none / pass / shoot).
@@ -221,7 +221,7 @@ class DQNAgent:
         deltas = self._team_deltas(TEAM_MOVES[move_i], state)
         command = COMMANDS[cmd_i]
 
-        # The contract passes whenever commands[0] != current holder - there is
+        # The game engine passes whenever commands[0] != current holder - there is
         # no "no pass" value. For none/shoot the pass target must be the holder
         # itself, or the ball gets passed back to the GK (idx 0) first.
         holder = (
