@@ -314,6 +314,27 @@ class DQNAgent:
         if len(self.replay) >= MIN_REPLAY_SIZE:
             self._update()
 
+    def learn_transitions(
+        self,
+        transitions: List[Tuple[np.ndarray, int, float, np.ndarray, bool]],
+        updates_per_step: int = 1,
+    ) -> None:
+        """Push a batch of pre-encoded transitions (e.g. from parallel rollouts)
+        into the replay buffer, decay exploration, and run gradient updates."""
+        ready_steps = 0
+        for s, idx, reward, s_next, done in transitions:
+            self.replay.push(s, int(idx), float(reward), s_next, bool(done))
+            self.exploration_rate = max(
+                MIN_EXPLORATION_RATE,
+                self.exploration_rate * EXPLORATION_DECAY,
+            )
+            if len(self.replay) >= MIN_REPLAY_SIZE:
+                ready_steps += 1
+
+        if ready_steps > 0 and updates_per_step > 0:
+            for _ in range(ready_steps * updates_per_step):
+                self._update()
+
     def _update(self) -> None:
         s, a, r, s_next, done = self.replay.sample(BATCH_SIZE)
         s = torch.as_tensor(s, dtype=torch.float32, device=self.device)
