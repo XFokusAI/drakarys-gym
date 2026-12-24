@@ -65,11 +65,11 @@ def _init_rollout_worker(
 
 
 def _run_episode_worker(
-    task: Tuple[int, Optional[int], int, Dict[str, torch.Tensor], float]
-) -> Tuple[int, List[Tuple[np.ndarray, int, float, np.ndarray, bool]], float, int, int]:
+    task: Tuple[int, int, Optional[int], int, Dict[str, torch.Tensor], float]
+) -> Tuple[int, int, List[Tuple[np.ndarray, int, float, np.ndarray, bool]], float, int, int]:
     """Run one full match in a worker process and return encoded transitions."""
     global _WORKER_WEIGHT_VERSION
-    episode_num, ep_seed, weight_version, weights, epsilon = task
+    episode_num, player_team, ep_seed, weight_version, weights, epsilon = task
     env = _WORKER_ENV
     agent = _WORKER_AGENT
 
@@ -79,6 +79,7 @@ def _run_episode_worker(
         _WORKER_WEIGHT_VERSION = weight_version
 
     agent.exploration_rate = epsilon
+    agent.player_team = player_team
 
     if ep_seed is not None:
         random.seed(ep_seed)
@@ -88,7 +89,7 @@ def _run_episode_worker(
     # Align episode number so optional match recordings don't collide across workers
     env._episode_count = episode_num - 1
 
-    state, _ = env.reset()
+    state, _ = env.reset(options={"player_team": player_team})
     transitions: List[Tuple[np.ndarray, int, float, np.ndarray, bool]] = []
     total_reward = 0.0
     done = truncated = False
@@ -109,11 +110,12 @@ def _run_episode_worker(
     score = state["score"]
     s_for = int(score[env.player_team])
     s_against = int(score[1 - env.player_team])
-    return episode_num, transitions, total_reward, s_for, s_against
+    return episode_num, player_team, transitions, total_reward, s_for, s_against
 
 
 def _record_episode_result(
     episode_num: int,
+    player_team: int,
     total_reward: float,
     s_for: int,
     s_against: int,
@@ -135,6 +137,7 @@ def _record_episode_result(
     draw_rate = draws / episode_num
 
     metrics["episodes"].append(episode_num)
+    metrics["player_team"].append(player_team)
     metrics["avg_reward"].append(float(np.mean(recent)))
     metrics["win_rate"].append(win_rate)
     metrics["draw_rate"].append(draw_rate)
@@ -205,7 +208,7 @@ def train(
 
     episode_rewards: List[float] = []
     metrics = {
-        "episodes": [], "avg_reward": [], "win_rate": [], "draw_rate": [],
+        "episodes": [], "player_team": [], "avg_reward": [], "win_rate": [], "draw_rate": [],
         "epsilon": [], "loss": [], "score_for": [], "score_against": [],
     }
     wins = draws = 0
@@ -213,7 +216,9 @@ def train(
 
     if workers <= 1:
         for episode in range(episodes):
-            state, _ = env.reset()
+            team = episode % 2
+            agent.player_team = team
+            state, _ = env.reset(options={"player_team": team})
             total_reward = 0.0
             done = truncated = False
 
@@ -228,7 +233,7 @@ def train(
             s_for, s_against = score[env.player_team], score[1 - env.player_team]
             ep_num = episode + 1
             wins, draws = _record_episode_result(
-                ep_num, total_reward, s_for, s_against,
+                ep_num, team, total_reward, s_for, s_against,
                 episode_rewards, metrics, wins, draws, agent,
             )
 
@@ -273,13 +278,15 @@ def train(
         ) as pool:
             in_flight = set()
             pending_transitions: List[Tuple[np.ndarray, int, float, np.ndarray, bool]] = []
-            pending_results: List[Tuple[int, float, int, int]] = []
+            pending_results: List[Tuple[int, int, float, int, int]] = []
 
             def _submit_next() -> None:
                 nonlocal submitted
                 submitted += 1
+                team = (submitted - 1) % 2
                 task = (
                     submitted,
+                    team,
                     seed_rng.getrandbits(64) if seed is not None else None,
                     weight_version,
                     cpu_weights,
@@ -293,9 +300,9 @@ def train(
             while in_flight:
                 done_futs, in_flight = wait(in_flight, return_when=FIRST_COMPLETED)
                 for fut in done_futs:
-                    ep_num, transitions, total_reward, s_for, s_against = fut.result()
+                    ep_num, ep_team, transitions, total_reward, s_for, s_against = fut.result()
                     pending_transitions.extend(transitions)
-                    pending_results.append((ep_num, total_reward, s_for, s_against))
+                    pending_results.append((ep_num, ep_team, total_reward, s_for, s_against))
 
                 if len(pending_results) >= trigger_every or (
                     submitted >= episodes and not in_flight
@@ -313,10 +320,10 @@ def train(
 
                     prev_completed = completed
                     pending_results.sort(key=lambda r: r[0])
-                    for _, total_reward, s_for, s_against in pending_results:
+                    for _, ep_team, total_reward, s_for, s_against in pending_results:
                         completed += 1
                         wins, draws = _record_episode_result(
-                            completed, total_reward, s_for, s_against,
+                            completed, ep_team, total_reward, s_for, s_against,
                             episode_rewards, metrics, wins, draws, agent,
                         )
                     pending_results.clear()

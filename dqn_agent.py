@@ -61,11 +61,18 @@ STATE_DIM = 93
 
 
 def encode_state(state: Dict, player_team: int = 0) -> np.ndarray:
-    """Flatten an observation dict into a normalized vector from the
-    agent's perspective (agent's team always encoded first)."""
+    """Flatten an observation dict into a team-symmetric normalized vector from
+    the agent's perspective (agent's team encoded first, x mirrored for team 1
+    so the agent always attacks toward +x)."""
     t, o = player_team, 1 - player_team
 
     pos = np.asarray(state["player_positions"], dtype=np.float32)
+    my_pos = pos[t].copy()
+    opp_pos = pos[o].copy()
+    if player_team == 1:
+        my_pos[:, 0] = FIELD_W - my_pos[:, 0]
+        opp_pos[:, 0] = FIELD_W - opp_pos[:, 0]
+
     field = np.array([FIELD_W, FIELD_H], dtype=np.float32)
     stats = np.asarray(
         state.get("player_stats", np.zeros((N_TEAMS, N_PLAYERS, 2))),
@@ -82,8 +89,8 @@ def encode_state(state: Dict, player_team: int = 0) -> np.ndarray:
     idx = np.array([state["state_idx"][0] / N_ROUNDS], dtype=np.float32)
 
     return np.concatenate([
-        (pos[t] / field).flatten(),
-        (pos[o] / field).flatten(),
+        (my_pos / field).flatten(),
+        (opp_pos / field).flatten(),
         ball,
         rel_score,
         idx,
@@ -240,12 +247,13 @@ class DQNAgent:
         }
 
     def _team_deltas(self, move: str, state: Dict) -> List[List[int]]:
+        attack_dir = 1 if self.player_team == 0 else -1
         if move == "hold":
             return [[0, 0]] * N_PLAYERS
         if move == "attack":
-            return [[DELTA_X_RANGE, 0]] * N_PLAYERS
+            return [[attack_dir * DELTA_X_RANGE, 0]] * N_PLAYERS
         if move == "defend":
-            return [[-DELTA_X_RANGE, 0]] * N_PLAYERS
+            return [[-attack_dir * DELTA_X_RANGE, 0]] * N_PLAYERS
         if move == "push_up":
             return [[0, -DELTA_Y_RANGE]] * N_PLAYERS
         if move == "push_down":
@@ -288,12 +296,13 @@ class DQNAgent:
         cmd_i = 2 if shoot else (1 if action.get("pass_target") else 0)
 
         deltas = np.asarray(action.get("player_deltas") or [[0, 0]] * N_PLAYERS, dtype=float)
+        attack_dir = 1 if self.player_team == 0 else -1
         if not deltas.any():
             move_i = 0
         else:
             mean = deltas.mean(axis=0)
             if abs(mean[0]) >= abs(mean[1]):
-                move_i = 1 if mean[0] > 0 else 2
+                move_i = 1 if mean[0] * attack_dir > 0 else 2
             else:
                 move_i = 3 if mean[1] < 0 else 4
         return move_i * N_COMMANDS + cmd_i

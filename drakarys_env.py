@@ -120,6 +120,12 @@ class DrakarysEnv(gym.Env if gym else object):
         if seed is not None:
             random.seed(seed)
 
+        if options and options.get("player_team") is not None:
+            team = int(options["player_team"])
+            if team not in (0, 1):
+                raise ValueError(f"player_team must be 0 or 1, got {team}")
+            self.player_team = team
+
         self.match_idx = self.sim.new_match()
         self.current_state_idx = 0
         self.revealed_states = set()
@@ -133,7 +139,11 @@ class DrakarysEnv(gym.Env if gym else object):
 
         if self.record and (self._episode_count - 1) % self.record_every == 0:
             if self.agent_names:
-                agent0, agent1 = self.agent_names
+                agent0, agent1 = (
+                    self.agent_names
+                    if self.player_team == 0
+                    else (self.agent_names[1], self.agent_names[0])
+                )
             elif self.player_team == 0:
                 agent0, agent1 = self.player_address, "Opponent"
             else:
@@ -277,6 +287,7 @@ class DrakarysEnv(gym.Env if gym else object):
         return {
             "match_idx": self.match_idx,
             "current_state_idx": self.current_state_idx,
+            "player_team": self.player_team,
             "episode_rewards": self.episode_rewards,
             "recording_path": str(self.last_recording_path) if self.last_recording_path else None,
         }

@@ -38,9 +38,16 @@ MIN_EXPLORATION_RATE = 0.01
 class QLearningAgent:
     """Simple Q-learning agent for Drakarys"""
     
-    def __init__(self, state_size: int, action_size: int, private_key: str = None):
+    def __init__(
+        self,
+        state_size: int,
+        action_size: int,
+        private_key: str = None,
+        player_team: int = 0,
+    ):
         self.state_size = state_size
         self.action_size = action_size
+        self.player_team = player_team
         self.q_table = {}
         self.learning_rate = LEARNING_RATE
         self.discount_factor = DISCOUNT_FACTOR
@@ -55,14 +62,13 @@ class QLearningAgent:
         self.address = self.account.address
         
     def get_state_key(self, state: Dict) -> str:
-        """Convert state to a hashable key"""
-        # Simplified state representation
+        """Convert state to a hashable key from the agent's team perspective."""
+        has_ball = 1 if int(state["ball_holder"][0]) == self.player_team else 0
         ball_x = state["ball_holder"][1]
-        ball_y = 0
-        score_diff = state["score"][0] - state["score"][1]
+        score_diff = state["score"][self.player_team] - state["score"][1 - self.player_team]
         state_idx = state["state_idx"][0]
         
-        return f"{ball_x}_{ball_y}_{score_diff}_{state_idx}"
+        return f"{has_ball}_{ball_x}_{score_diff}_{state_idx}"
     
     def get_action(self, state: Dict) -> Dict:
         """Choose an action using epsilon-greedy policy"""
@@ -188,7 +194,10 @@ def train_agent(
     env.player_address = agent.address
     
     for episode in range(episodes):
-        state, info = env.reset()
+        team = episode % 2
+        if hasattr(agent, "player_team"):
+            agent.player_team = team
+        state, info = env.reset(options={"player_team": team})
         total_reward = 0
         done = False
         truncated = False
@@ -243,12 +252,17 @@ def evaluate_agent(env: DrakarysEnv, agent, episodes: int = 100):
     
     # Disable exploration for a fair greedy-policy evaluation
     saved_exploration = getattr(agent, "exploration_rate", None)
+    saved_env_team = env.player_team
+    saved_agent_team = getattr(agent, "player_team", None)
     if saved_exploration is not None:
         agent.exploration_rate = 0.0
     
     try:
-        for _ in range(episodes):
-            state, info = env.reset()
+        for ep in range(episodes):
+            team = ep % 2
+            if hasattr(agent, "player_team"):
+                agent.player_team = team
+            state, info = env.reset(options={"player_team": team})
             done = False
             truncated = False
             episode_reward = 0
@@ -265,6 +279,9 @@ def evaluate_agent(env: DrakarysEnv, agent, episodes: int = 100):
             elif score[env.player_team] == score[1 - env.player_team]:
                 draws += 1
     finally:
+        env.player_team = saved_env_team
+        if saved_agent_team is not None:
+            agent.player_team = saved_agent_team
         if saved_exploration is not None:
             agent.exploration_rate = saved_exploration
     
